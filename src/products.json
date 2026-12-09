@@ -414,5 +414,19 @@
   "weight_g": null,
   "promo": "fuet3",
   "bestseller": true
+ },
+ {
+  "slug": "commande-test",
+  "name": "Commande test (ne pas expédier)",
+  "cat": "epicerie-charcuterie",
+  "price": 1.0,
+  "img": "",
+  "truffle": "",
+  "short": "Produit de test interne pour vérifier le paiement et les e-mails de commande. Ne pas acheter.",
+  "desc": "Produit de test interne.",
+  "uses": [],
+  "weight_g": null,
+  "promo": null,
+  "test": true
  }
 ]
