@@ -1,5 +1,5 @@
 import type { Context } from "@netlify/functions"
-import { CATALOG, SHIP, PACKAGING_G, PROMOS } from "../lib/catalog.mts"
+import { CATALOG, SHIP_MODES, SHIP_MARGIN, DEFAULT_ITEM_G, PACKAGING_G, PROMOS } from "../lib/catalog.mts"
 
 // Crée une session de paiement Stripe Checkout à partir du panier.
 // Les prix viennent du catalogue côté serveur (jamais du navigateur).
@@ -11,7 +11,7 @@ type Item = { slug: string; qty: number }
 export default async (req: Request, context: Context) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 })
 
-  let body: { items?: Item[]; customer?: { name?: string; email?: string; phone?: string; message?: string } }
+  let body: { items?: Item[]; delivery?: string; relay?: string; customer?: { name?: string; email?: string; phone?: string; message?: string } }
   try {
     body = await req.json()
   } catch {
@@ -22,6 +22,11 @@ export default async (req: Request, context: Context) => {
     .filter((i) => i && CATALOG[i.slug] && Number.isInteger(i.qty) && i.qty > 0 && i.qty <= 50)
     .slice(0, 40)
   if (!items.length) return Response.json({ error: "Panier vide" }, { status: 400 })
+
+  // Mode de livraison : Point Relais (Mondial Relay) ou domicile (Colissimo), tarif selon le poids
+  const mode = body.delivery && SHIP_MODES[body.delivery] ? body.delivery : "domicile"
+  const relay = mode === "relais" ? String(body.relay || "").trim().slice(0, 300) : ""
+  if (mode === "relais" && !relay) return Response.json({ error: "Choisissez votre Point Relais avant de payer." }, { status: 400 })
 
   const key = Netlify.env.get("STRIPE_SECRET_KEY")
   if (!key) return Response.json({ mode: "manual" })
@@ -48,7 +53,10 @@ export default async (req: Request, context: Context) => {
   Object.entries(rest).forEach(([sl, q]) => { if (q > 0) lineItems.push({ name: CATALOG[sl].name, cents: Math.round(CATALOG[sl].price * 100), qty: q, img: CATALOG[sl].img }) })
   const subtotal = lineItems.reduce((s, l) => s + l.cents * l.qty, 0) / 100
   const onlyTest = items.every((i) => CATALOG[i.slug].test)
-  const shipCents = onlyTest ? 0 : Math.round(SHIP.price * 100)
+  const grams = items.reduce((g, i) => g + (CATALOG[i.slug].weight_g ?? DEFAULT_ITEM_G) * i.qty, 0) + PACKAGING_G
+  const grid = SHIP_MODES[mode].grid
+  const cost = (grid.find(([max]) => grams <= max) ?? grid[grid.length - 1])[1]
+  const shipCents = onlyTest ? 0 : Math.round((cost + SHIP_MARGIN) * 100)
 
   const p = new URLSearchParams()
   p.set("mode", "payment")
@@ -57,9 +65,13 @@ export default async (req: Request, context: Context) => {
   p.set("cancel_url", `${origin}/panier/`)
   p.set("billing_address_collection", "auto")
   p.set("phone_number_collection[enabled]", "true")
-  ;["FR", "MC"].forEach((c, n) => p.set(`shipping_address_collection[allowed_countries][${n}]`, c))
+  if (mode === "domicile") {
+    ;["FR", "MC"].forEach((c, n) => p.set(`shipping_address_collection[allowed_countries][${n}]`, c))
+  } else {
+    p.set("billing_address_collection", "required")
+  }
   p.set("shipping_options[0][shipping_rate_data][type]", "fixed_amount")
-  p.set("shipping_options[0][shipping_rate_data][display_name]", shipCents ? "Livraison" : "Livraison offerte")
+  p.set("shipping_options[0][shipping_rate_data][display_name]", shipCents ? SHIP_MODES[mode].label : "Livraison offerte")
   p.set("shipping_options[0][shipping_rate_data][fixed_amount][amount]", String(shipCents))
   p.set("shipping_options[0][shipping_rate_data][fixed_amount][currency]", "eur")
   p.set("shipping_options[0][shipping_rate_data][delivery_estimate][minimum][unit]", "business_day")
@@ -90,6 +102,9 @@ export default async (req: Request, context: Context) => {
   p.set("metadata[items]", items.map((i) => `${i.slug}:${i.qty}`).join(";").slice(0, 490))
   const weights = items.map((i) => (CATALOG[i.slug].weight_g ? CATALOG[i.slug].weight_g! * i.qty : null))
   p.set("metadata[poids_g]", weights.every((w) => w !== null) ? String(weights.reduce((a, b) => a! + b!, 0)! + PACKAGING_G) : "inconnu")
+  p.set("metadata[livraison]", SHIP_MODES[mode].label)
+  p.set("metadata[transporteur]", SHIP_MODES[mode].carrier)
+  if (relay) p.set("metadata[relais]", relay)
   p.set("payment_intent_data[description]", `Commande ${orderNo} — ${recap}`.slice(0, 490))
   p.set("metadata[commande]", recap)
   if (body.customer?.name) p.set("metadata[nom]", String(body.customer.name).slice(0, 200))

@@ -373,3 +373,10 @@ h1 em,h2 em{font-style:normal;color:var(--gold-d)}
 .steps-inline li::before{content:counter(s) ". ";color:var(--gold-d)}
 .product-img img+img{margin-top:12px}
 @media(max-width:860px){.promo-inner{grid-template-columns:1fr}.promo-thumbs{grid-template-columns:repeat(4,1fr)}}
+.ship-modes{border:0;padding:0;margin:0 0 14px;display:grid;gap:8px}.ship-modes legend{font-weight:700;margin-bottom:6px}
+.ship-opt{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:10px 12px;cursor:pointer}
+.ship-opt small{display:block;color:var(--muted,#75695b);font-size:.8rem;font-weight:400}.ship-opt:has(input:checked){border-color:#b88d3e;box-shadow:0 0 0 2px rgba(184,141,62,.15)}
+.ship-opt input{margin:0;accent-color:#b88d3e}
+.relay-box{background:#fff;border-radius:14px;padding:12px;margin:10px 0}.relay-box h3{margin-top:0}
+.relay-box #Zone_Widget{max-width:100%;overflow:hidden}.relay-box input[readonly]{background:#faf6ee}
+.ship-table{width:100%;border-collapse:collapse;margin:10px 0 22px}.ship-table th,.ship-table td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left}.ship-table td:last-child,.ship-table th:last-child{text-align:right}

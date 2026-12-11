@@ -12,8 +12,31 @@ BRAND = "Maison Truffe"
 IMG_BASE = "https://latruffieredemarcel.com/cdn/shop/files/"
 
 # ------------------------------------------------------------ réglages commerciaux
-SHIP_PRICE = 6.90          # frais de port
-FREE_SHIP = 59             # livraison offerte à partir de
+# Livraison au poids. Grilles 2026 des transporteurs : [poids max en g, prix en €].
+# Le client paie le tarif du transporteur + SHIP_MARGIN (carton, calage, scotch).
+SHIP_MARGIN = 1.00
+SHIP_MODES = {
+    "relais": {"label": "Point Relais Mondial Relay", "carrier": "Mondial Relay",
+               "grid": [[500, 4.15], [1000, 5.99], [3000, 7.99], [4000, 9.99], [10000, 15.99], [25000, 25.99]]},
+    "domicile": {"label": "À domicile (Colissimo)", "carrier": "Colissimo",
+                 "grid": [[250, 5.49], [500, 7.59], [750, 9.29], [1000, 9.59], [2000, 11.19], [5000, 17.39],
+                          [10000, 25.29], [15000, 31.99], [30000, 39.59]]},
+}
+DEFAULT_ITEM_G = 350       # poids retenu pour un produit pas encore pesé (renseignez "weight_g" dans products.json)
+MR_BRAND = "BDTEST  "      # code enseigne Mondial Relay du widget de choix du relais (BDTEST = code public de test)
+def ship_price(mode, grams):
+    grid = SHIP_MODES[mode]["grid"]
+    cost = next((c for g, c in grid if grams <= g), grid[-1][1])
+    return round(cost + SHIP_MARGIN, 2)
+SHIP_PRICE = min(ship_price(m, 1) for m in SHIP_MODES)   # « livraison dès … »
+SHIP_HOME_FROM = ship_price("domicile", 1)
+def _kg(g): return (f"{g/1000:g}".replace(".", ",") + " kg") if g >= 1000 else f"{g} g"
+def ship_table(mode):
+    rows, prev = [], 0
+    for g, c in SHIP_MODES[mode]["grid"]:
+        rows.append(f"<tr><td>{'jusqu' + chr(39) + 'à ' + _kg(g) if not prev else 'de ' + _kg(prev) + ' à ' + _kg(g)}</td><td>{eur(round(c + SHIP_MARGIN, 2))}</td></tr>")
+        prev = g
+    return f'<table class="ship-table"><thead><tr><th>Poids du colis</th><th>{SHIP_MODES[mode]["label"]}</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
 PACKAGING_G = 120        # carton S35 + protections pour pots
 PARCEL = {"name": "S35", "length_cm": 31, "width_cm": 23, "height_cm": 11, "weight_g": 120}
 GUARANTEE_TITLE = "Colis protégé"
@@ -300,17 +323,18 @@ def weight_of(p):
 def absimg(p, w=200):
     u = img(p, w)
     return SITE + u if u.startswith("/") else u
-cat_js = {p["slug"]: {"name": p["name"], "price": p["price"], "img": img(p, 200), "cat": p["cat"], **({"promo": p["promo"]} if p.get("promo") else {}), **({"test": True} if p.get("test") else {})} for p in P + TESTS}
+cat_js = {p["slug"]: {"name": p["name"], "price": p["price"], "img": img(p, 200), "cat": p["cat"], **({"w": weight_of(p)} if weight_of(p) else {}), **({"promo": p["promo"]} if p.get("promo") else {}), **({"test": True} if p.get("test") else {})} for p in P + TESTS}
 cat_srv = {p["slug"]: {"name": p["name"], "price": p["price"], "img": absimg(p, 200), "cat": p["cat"], "weight_g": weight_of(p), "promo": p.get("promo"), "test": bool(p.get("test"))} for p in P + TESTS}
 PROMOS_PUB = {k: {"n": v["n"], "price": v["price"], "label": v["label"]} for k, v in PROMOS.items()}
 (OUT / "assets" / "catalog.js").write_text(
     "window.MT_CATALOG=" + json.dumps(cat_js, ensure_ascii=False) +
-    f";window.MT_SHIP={{price:{SHIP_PRICE},free:{FREE_SHIP}}};window.MT_PROMOS=" + json.dumps(PROMOS_PUB, ensure_ascii=False) + ";", encoding="utf-8")
+    ";window.MT_SHIP=" + json.dumps({"modes": SHIP_MODES, "margin": SHIP_MARGIN, "def": DEFAULT_ITEM_G, "pkg": PACKAGING_G, "brand": MR_BRAND}, ensure_ascii=False) + ";window.MT_PROMOS=" + json.dumps(PROMOS_PUB, ensure_ascii=False) + ";", encoding="utf-8")
 (ROOT / "netlify" / "lib").mkdir(parents=True, exist_ok=True)
 (ROOT / "netlify" / "lib" / "catalog.mts").write_text(
     "// Généré par src/build.py — ne pas modifier à la main\n"
     "export const CATALOG: Record<string, { name: string; price: number; img: string; cat: string; weight_g: number | null; promo: string | null; test: boolean }> = " +
-    json.dumps(cat_srv, ensure_ascii=False, indent=1) + f";\nexport const SHIP = {{ price: {SHIP_PRICE}, free: {FREE_SHIP} }};\n"
+    json.dumps(cat_srv, ensure_ascii=False, indent=1) + ";\nexport const SHIP_MODES: Record<string, { label: string; carrier: string; grid: number[][] }> = " + json.dumps(SHIP_MODES, ensure_ascii=False) + ";\n"
+    f"export const SHIP_MARGIN = {SHIP_MARGIN};\nexport const DEFAULT_ITEM_G = {DEFAULT_ITEM_G};\n"
     "export const PROMOS: Record<string, { n: number; price: number; label: string }> = " + json.dumps(PROMOS_PUB, ensure_ascii=False) + ";\n"
     "export const PARCEL = " + json.dumps(PARCEL) + ";\n"
     f"export const PACKAGING_G = {PACKAGING_G};\nexport const OWNER_EMAIL = {json.dumps(EMAIL)};\n",
@@ -360,7 +384,7 @@ home = f"""
     <div class="sh-text">
       <p class="pill">🛒 Boutique en ligne · Livraison partout en France</p>
       <h1>Produits à la truffe : commandez en ligne, livrés chez vous.</h1>
-      <p class="lead">Huiles, crèmes, sauces, condiments, saucisson et coffret cadeau à la truffe. <b>Tous les pots à 15 €, et 40 € les 3</b> au choix. Livraison en France : {eur(SHIP_PRICE)}.</p>
+      <p class="lead">Huiles, crèmes, sauces, condiments, saucisson et coffret cadeau à la truffe. <b>Tous les pots à 15 €, et 40 € les 3</b> au choix. Livraison en France dès {eur(SHIP_PRICE)}.</p>
       <div class="hero-cta"><a class="btn btn-gold btn-lg" href="#meilleures-ventes">Commander maintenant</a><a class="btn btn-outline btn-lg" href="/categorie/offres/">3 pots = 40 €</a></div>
       <ul class="trust"><li><b>🚚</b> Expédié sous 1 à 3 jours</li><li><b>🎁</b> 3 pots au choix = 40 €</li><li><b>🔒</b> Paiement CB, Apple Pay</li><li><b>📦</b> Colis protégé</li></ul>
     </div>
@@ -413,7 +437,7 @@ home = f"""
 
 <section class="final-cta"><div class="wrap center">
   <h2>Prêt à commander ?</h2>
-  <p class="lead">Expédition sous 1 à 3 jours ouvrés, livraison en France : {eur(SHIP_PRICE)}.</p>
+  <p class="lead">Expédition sous 1 à 3 jours ouvrés, livraison en France dès {eur(SHIP_PRICE)} en Point Relais.</p>
   <div class="hero-cta center-cta"><a class="btn btn-gold btn-lg" href="#meilleures-ventes">Commander maintenant</a><a class="btn btn-ghost-light btn-lg" href="#quiz">Faire le quiz</a></div>
 </div></section>"""
 page("/", "Maison Truffe — Produits à la truffe : huiles, crèmes, sauces | 3 pots = 40 €",
@@ -471,7 +495,7 @@ for p in P:
     pfaq = [
         (f"Comment utiliser : {p['name']} ?", "Idées d'utilisation : " + " ; ".join(p["uses"]) + "."),
         ("Et si le colis arrive abîmé ?", GUARANTEE_TEXT),
-        ("Quel est le délai de livraison ?", f"Expédition sous 1 à 3 jours ouvrés, livraison en 2 à 4 jours en France. Frais de port : {eur(SHIP_PRICE)} par commande."),
+        ("Quel est le délai de livraison ?", f"Expédition sous 1 à 3 jours ouvrés, livraison en 2 à 4 jours en France. Frais de port selon le poids du colis : dès {eur(SHIP_PRICE)} en Point Relais Mondial Relay, dès {eur(SHIP_HOME_FROM)} à domicile avec Colissimo."),
         ("Comment le conserver ?", "Avant ouverture, à l'abri de la chaleur et de la lumière. Après ouverture, bien refermer et suivre la mention de conservation de l'étiquette."),
     ]
     schema = {"@context": "https://schema.org", "@type": "Product", "name": p["name"], "description": p["desc"],
@@ -525,7 +549,7 @@ for p in P:
       <label class="qty"><button type="button" data-qminus aria-label="Moins">−</button><input type="number" min="1" max="20" value="1" data-qty aria-label="Quantité"><button type="button" data-qplus aria-label="Plus">+</button></label>
       <button class="btn btn-gold btn-lg" data-add="{p['slug']}" data-with-qty>Ajouter au panier</button>
     </div>
-    <ul class="mini-reassure"><li>Livraison {eur(SHIP_PRICE)}</li><li>Expédié sous 1 à 3 jours</li><li>Colis protégé</li><li>Paiement sécurisé</li></ul>
+    <ul class="mini-reassure"><li>Livraison dès {eur(SHIP_PRICE)}</li><li>Expédié sous 1 à 3 jours</li><li>Colis protégé</li><li>Paiement sécurisé</li></ul>
     {upsell}
     {extra}
     <h2>Description</h2><p>{e(p['desc'])}</p>
@@ -604,6 +628,11 @@ panier = f"""
     </div>
     <aside class="summary" data-cart-summary>
       <h2>Récapitulatif</h2>
+      <fieldset class="ship-modes" data-ship-modes><legend>Mode de livraison</legend>
+        <label class="ship-opt"><input type="radio" name="ship_mode" value="relais"><span><b>Point Relais Mondial Relay</b><small>Retrait dans un commerce près de chez vous</small></span><b data-ship-price="relais"></b></label>
+        <label class="ship-opt"><input type="radio" name="ship_mode" value="domicile"><span><b>À domicile — Colissimo</b><small>Dans votre boîte aux lettres</small></span><b data-ship-price="domicile"></b></label>
+        <p class="muted small" data-ship-weight></p>
+      </fieldset>
       <dl><dt>Sous-total</dt><dd data-subtotal>0 €</dd><dt data-promo-dt hidden>Remise offres</dt><dd data-promo hidden class="promo-off">0 €</dd><dt>Livraison</dt><dd data-shipping>—</dd><dt class="total">Total</dt><dd class="total" data-total>0 €</dd></dl>
       <ul class="summary-perks"><li>📦 Colis protégé</li><li>🎁 Carnet de recettes offert</li><li>🔒 Paiement sécurisé Stripe</li></ul>
       <form name="commande" method="POST" data-netlify="true" netlify-honeypot="bot-field" class="checkout" data-checkout>
@@ -617,6 +646,14 @@ panier = f"""
         <label>Adresse<input name="adresse" required autocomplete="street-address"></label>
         <div class="row2"><label>Code postal<input name="code_postal" required autocomplete="postal-code"></label><label>Ville<input name="ville" required autocomplete="address-level2"></label></div>
         <label>Pays<select name="pays"><option>France</option><option>Monaco</option></select></label>
+        <div class="relay-box" data-relay-box hidden>
+          <h3>Votre Point Relais</h3>
+          <p class="muted small">Recherchez avec votre code postal, puis cliquez sur le relais de votre choix.</p>
+          <div id="Zone_Widget" data-relay-widget></div><input type="hidden" id="Target_Widget">
+          <label>Point Relais choisi<input name="relais" data-relay-input readonly placeholder="Aucun relais sélectionné"></label>
+          <p class="muted small" data-relay-fallback hidden>La carte ne s'affiche pas ? Trouvez votre relais sur <a href="https://www.mondialrelay.fr/" target="_blank" rel="noopener">mondialrelay.fr</a> et indiquez ci-dessus son nom et son adresse.</p>
+        </div>
+        <input type="hidden" name="livraison">
         <label>Message (cadeau, mot à glisser…)<textarea name="message" rows="2"></textarea></label>
         <input type="hidden" name="commande"><input type="hidden" name="total">
         <label class="check"><input type="checkbox" required> J'accepte les <a href="/cgv/" target="_blank">conditions générales de vente</a>.</label>
@@ -731,7 +768,7 @@ urls += ["/categorie/offres/"] + [f"/categorie/{k}/" for k in CATS] + [f"/produi
     f"\nSitemap: {SITE}/sitemap.xml\n", encoding="utf-8")
 
 llms = [f"# {BRAND}", "",
-        f"> {BRAND} (maisontruffe.fr) est une épicerie fine en ligne française spécialisée dans les produits à la truffe, pensés pour réussir des plats de chef en 10 minutes sans savoir cuisiner : huiles d'olive à la truffe noire et blanche (100 ml et 250 ml), crème de truffe d'été, sauce noire et sauce champignons à la truffe, pesto, condiment truffe en poudre, sel, miel et moutarde truffés, pâtes, saucisson truffé, truffe d'été en lamelles, coffret cadeau. Tous les pots à 15 €, 40 € les 3 au choix ; saucisson 10 € ou 20 € les 3. Livraison en France métropolitaine et Monaco ({eur(SHIP_PRICE)}), expédition sous 1 à 3 jours ouvrés. Colis abîmé remplacé ou remboursé. Paiement par carte, Apple Pay, Google Pay.",
+        f"> {BRAND} (maisontruffe.fr) est une épicerie fine en ligne française spécialisée dans les produits à la truffe, pensés pour réussir des plats de chef en 10 minutes sans savoir cuisiner : huiles d'olive à la truffe noire et blanche (100 ml et 250 ml), crème de truffe d'été, sauce noire et sauce champignons à la truffe, pesto, condiment truffe en poudre, sel, miel et moutarde truffés, pâtes, saucisson truffé, truffe d'été en lamelles, coffret cadeau. Tous les pots à 15 €, 40 € les 3 au choix ; saucisson 10 € ou 20 € les 3. Livraison en France métropolitaine (Point Relais Mondial Relay dès {eur(SHIP_PRICE)}, domicile Colissimo dès {eur(SHIP_HOME_FROM)}, tarif selon le poids) et Monaco (domicile), expédition sous 1 à 3 jours ouvrés. Colis abîmé remplacé ou remboursé. Paiement par carte, Apple Pay, Google Pay.",
         "", "## Offres", "", f"- [3 pots au choix pour 40 €]({SITE}/categorie/offres/) — tous les produits à 15 €, mélange libre.", "- Saucisson truffé : 10 € pièce, 20 € les 3."]
 llms += ["", "## Produits", ""]
 for k, v in CATS.items():

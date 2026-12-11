@@ -1,7 +1,16 @@
 (function () {
   var KEY = "mt_cart";
   var C = window.MT_CATALOG || {};
-  var S = window.MT_SHIP || { price: 6.9, free: 59 };
+  var S = window.MT_SHIP || { modes: {}, margin: 0, def: 350, pkg: 120 };
+  var MODE_KEY = "mt_ship_mode";
+  function getMode() { var m; try { m = localStorage.getItem(MODE_KEY); } catch (e) {} return S.modes[m] ? m : (S.modes.relais ? "relais" : Object.keys(S.modes)[0]); }
+  function setMode(m) { try { localStorage.setItem(MODE_KEY, m); } catch (e) {} }
+  function shipPrice(mode, g) {
+    var md = S.modes[mode]; if (!md) return 0;
+    var cost = md.grid[md.grid.length - 1][1];
+    for (var i = 0; i < md.grid.length; i++) if (g <= md.grid[i][0]) { cost = md.grid[i][1]; break; }
+    return Math.round((cost + S.margin) * 100) / 100;
+  }
   var PR = window.MT_PROMOS || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -29,13 +38,49 @@
     var off = promos(c).reduce(function (s, x) { return s + x.off; }, 0);
     var sub = Math.round((gross - off) * 100) / 100;
     var onlyTest = lines(c).length > 0 && lines(c).every(function (l) { return l.p.test; });
-    var ship = sub === 0 || onlyTest ? 0 : S.price;
-    return { gross: gross, off: off, sub: sub, ship: ship, total: sub + ship };
+    var grams = lines(c).reduce(function (s, l) { return s + (l.p.w || S.def) * l.qty; }, 0) + S.pkg;
+    var mode = getMode(), free = sub === 0 || onlyTest;
+    var ship = free ? 0 : shipPrice(mode, grams);
+    return { gross: gross, off: off, sub: sub, ship: ship, total: Math.round((sub + ship) * 100) / 100, grams: grams, mode: mode, free: free };
   }
   function toast(msg) {
     var t = $("[data-toast]"); if (!t) return;
     t.innerHTML = msg; t.classList.add("show");
     clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("show"); }, 3400);
+  }
+
+  // ---------- Choix du Point Relais (widget officiel Mondial Relay, chargé seulement si besoin)
+  var relayState = 0; // 0 rien, 1 chargement, 2 prêt, 3 échec
+  function loadScript(src) { return new Promise(function (ok, ko) { var s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }); }
+  function relayFallback() {
+    relayState = 3;
+    var inp = $("[data-relay-input]"); if (inp) { inp.readOnly = false; inp.placeholder = "Nom et adresse du Point Relais"; }
+    var fb = $("[data-relay-fallback]"); if (fb) fb.hidden = false;
+  }
+  function relayWidget() {
+    if (relayState || !$("[data-relay-widget]")) return;
+    relayState = 1;
+    var css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(css);
+    var timer = setTimeout(function () { if (relayState === 1) relayFallback(); }, 12000);
+    (window.jQuery ? Promise.resolve() : loadScript("https://ajax.googleapis.com/ajax/libs/jquery/2.2.4/jquery.min.js"))
+      .then(function () { return window.L ? null : loadScript("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"); })
+      .then(function () { return loadScript("https://widget.mondialrelay.com/parcelshop-picker/jquery.plugin.mondialrelay.parcelshoppicker.min.js"); })
+      .then(function () {
+        var jq = window.jQuery;
+        if (!jq || !jq.fn.MR_ParcelShopPicker) throw new Error("widget");
+        var cp = $("[data-checkout] [name=code_postal]");
+        jq("#Zone_Widget").MR_ParcelShopPicker({
+          Target: "#Target_Widget", Brand: S.brand || "BDTEST  ", Country: "FR",
+          PostCode: (cp && cp.value) || "", ColLivMod: "24R", NbResults: "7",
+          Responsive: true, ShowResultsOnMap: true,
+          OnParcelShopSelected: function (d) {
+            var txt = [d.Nom, [d.Adresse1, d.Adresse2].filter(Boolean).join(" "), (d.CP || "") + " " + (d.Ville || "")].map(function (x) { return String(x || "").trim(); }).filter(Boolean).join(" — ") + (d.ID ? " (relais n° " + d.ID + ")" : "");
+            var inp = $("[data-relay-input]"); if (inp) inp.value = txt;
+          }
+        });
+        clearTimeout(timer); relayState = 2;
+      })
+      .catch(function () { clearTimeout(timer); relayFallback(); });
   }
 
   function render() {
@@ -74,6 +119,10 @@
       }).join("");
     }
     $("[data-shipping]").textContent = t.ship === 0 ? "Offerte" : eur(t.ship);
+    $$("[data-ship-price]").forEach(function (el) { el.textContent = t.free ? "Offerte" : eur(shipPrice(el.getAttribute("data-ship-price"), t.grams)); });
+    $$("input[name=ship_mode]").forEach(function (r) { r.checked = r.value === t.mode; });
+    var sw = $("[data-ship-weight]"); if (sw) sw.textContent = "Poids estimé du colis : " + (t.grams / 1000).toFixed(2).replace(".", ",") + " kg (emballage compris)";
+    var rb = $("[data-relay-box]"); if (rb) { rb.hidden = t.mode !== "relais"; if (t.mode === "relais") relayWidget(); }
     $("[data-total]").textContent = eur(t.total);
     // suggestions pour compléter un lot « 3 pots = 40 € »
     var bump = $("[data-bump]"), pot = promos(c).filter(function (x) { return x.key === "pot3" && x.missing; })[0];
@@ -114,6 +163,7 @@
     }
   });
   document.addEventListener("change", function (ev) {
+    if (ev.target.name === "ship_mode") { setMode(ev.target.value); render(); return; }
     var s = ev.target.dataset && ev.target.dataset.set;
     if (s) { var c = load(); c[s] = Math.max(1, parseInt(ev.target.value, 10) || 1); save(c); }
   });
@@ -190,8 +240,15 @@
     ev.preventDefault();
     var c = load(), ls = lines(c), t = totals(c);
     if (!ls.length) return;
+    var relay = t.mode === "relais" ? String(form.elements.relais.value || "").trim() : "";
+    if (t.mode === "relais" && !relay) {
+      toast("Choisissez votre Point Relais avant de payer.");
+      var rb = $("[data-relay-box]"); if (rb) rb.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    form.elements.livraison.value = (S.modes[t.mode] || {}).label || t.mode;
     form.elements.commande.value = ls.map(function (l) { return l.qty + " × " + l.p.name + " (" + eur(l.p.price * l.qty) + ")"; }).join("\n") +
-      (t.off ? "\nRemise offres : −" + eur(t.off) : "") + "\nLivraison : " + (t.ship ? eur(t.ship) : "offerte");
+      (t.off ? "\nRemise offres : −" + eur(t.off) : "") + "\nLivraison (" + form.elements.livraison.value + ") : " + (t.ship ? eur(t.ship) : "offerte") + (relay ? "\nPoint Relais : " + relay : "");
     form.elements.total.value = eur(t.total);
     var btn = $("[data-pay]", form); btn.disabled = true; btn.textContent = "Redirection vers le paiement…";
     var fd = new FormData(form);
@@ -201,11 +258,12 @@
       .then(function () {
         return fetch("/.netlify/functions/checkout", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ items: ls.map(function (l) { return { slug: l.slug, qty: l.qty }; }), customer: customer })
+          body: JSON.stringify({ items: ls.map(function (l) { return { slug: l.slug, qty: l.qty }; }), customer: customer, delivery: t.mode, relay: relay })
         }).then(function (r) { return r.json(); }).catch(function () { return {}; });
       })
       .then(function (res) {
         if (res && res.url) { window.location.href = res.url; return; }
+        if (res && res.error) { btn.disabled = false; btn.textContent = "Payer ma commande"; toast(esc(res.error)); return; }
         try { localStorage.removeItem(KEY); } catch (e) {}
         window.location.href = "/merci/?mode=manuel";
       });
