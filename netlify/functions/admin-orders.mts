@@ -11,7 +11,9 @@ const h = (s: string) => createHash("sha256").update(s).digest()
 function trackingUrl(o: Order) {
   if (!o.tracking) return ""
   if (/colissimo/i.test(o.carrier)) return `https://www.laposte.fr/outils/suivre-vos-envois?code=${encodeURIComponent(o.tracking)}`
-  return `https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=${encodeURIComponent(o.tracking)}&codePostal=${encodeURIComponent(o.postal)}`
+  // Mondial Relay attend le code postal de l'étiquette, donc celui du Point Relais (pas celui de facturation)
+  const relayPostal = (o.relay || "").match(/(?:^|[\s,—-])(\d{5})\s+\p{L}[^—]*$/u)?.[1]
+  return `https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=${encodeURIComponent(o.tracking)}&codePostal=${encodeURIComponent(relayPostal || o.postal)}`
 }
 
 export default async (req: Request, context: Context) => {
